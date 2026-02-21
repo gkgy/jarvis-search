@@ -1,0 +1,6 @@
+{
+    "bundleIdentifier": "com.yourname.jarvis-menu",
+    "bundleVersion": "1.0.0",
+    "minimumOSVersion": "13.0",
+    "supportedArchitectures": ["arm64", "x86_64"]
+}
