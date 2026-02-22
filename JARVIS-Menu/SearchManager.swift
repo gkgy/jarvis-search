@@ -1,7 +1,7 @@
 //
 //  SearchManager.swift
 //  JARVIS Menu - High Performance Version (Native SQLite)
-//
+//  BUG修复版本
 
 import Foundation
 import Combine
@@ -44,12 +44,22 @@ struct SearchResult: Identifiable {
 }
 
 struct SearchPath: Identifiable, Codable, Equatable {
-    let id = UUID()
+    let id: UUID
     var path: String
     var name: String
-    var isEnabled: Bool = true
-    var maxDepth: Int = 10
+    var isEnabled: Bool
+    var maxDepth: Int
     var lastIndexed: Date?
+    
+    // BUG修复1: 移除默认初始值，让Codable正确解码
+    init(id: UUID = UUID(), path: String, name: String, isEnabled: Bool = true, maxDepth: Int = 10, lastIndexed: Date? = nil) {
+        self.id = id
+        self.path = path
+        self.name = name
+        self.isEnabled = isEnabled
+        self.maxDepth = maxDepth
+        self.lastIndexed = lastIndexed
+    }
     
     var expandedPath: String {
         return NSString(string: path).expandingTildeInPath
@@ -255,9 +265,14 @@ class SQLiteDB {
     }
     
     func cleanupPaths(_ paths: [String]) {
-        guard !paths.isEmpty else { return }
+        guard !paths.isEmpty else { 
+            // BUG修复: 如果没有路径，清空所有数据
+            clear()
+            return 
+        }
         
-        var conditions = paths.map { _ in "path LIKE ?" }.joined(separator: " OR ")
+        // BUG修复2: 使用let代替var，因为conditions没有被修改
+        let conditions = paths.map { _ in "path LIKE ?" }.joined(separator: " OR ")
         let sql = "DELETE FROM files WHERE NOT (\(conditions))"
         
         var stmt: OpaquePointer?
@@ -307,7 +322,8 @@ class SearchManager: ObservableObject {
         ".build", "build", "dist", "DerivedData",
         "vendor", "Pods", "Carthage", ".terraform",
         ".pytest_cache", ".mypy_cache",
-        "target", ".gradle", ".idea", ".vscode"
+        "target", ".gradle", ".idea", ".vscode",
+        "CloudStorage", "OneDrive"  // 排除云盘目录
     ]
     
     private var db: SQLiteDB!
@@ -326,7 +342,6 @@ class SearchManager: ObservableObject {
     }
     
     deinit {
-        // 在 deinit 中停止文件监控
         if let stream = streamRef {
             FSEventStreamStop(stream)
             FSEventStreamInvalidate(stream)
@@ -401,9 +416,22 @@ class SearchManager: ObservableObject {
             guard let self = self else { return }
             
             let enabledPaths = self.searchPaths.filter { $0.isEnabled }
+            
+            // BUG修复3: 如果没有启用任何路径，清空数据库并显示警告
+            if enabledPaths.isEmpty {
+                await MainActor.run {
+                    self.db.clear()
+                    self.totalFiles = 0
+                    self.isIndexing = false
+                    self.results = []
+                }
+                print("警告: 没有启用的搜索路径，请添加至少一个路径")
+                return
+            }
+            
             var totalScanned = 0
             
-            // 清理已禁用路径
+            // 清理已禁用路径的数据
             let enabledExpanded = enabledPaths.map { $0.expandedPath }
             self.db.cleanupPaths(enabledExpanded)
             
@@ -435,9 +463,16 @@ class SearchManager: ObservableObject {
     private func indexPath(_ searchPath: SearchPath, force: Bool) async -> Int {
         let expandedPath = searchPath.expandedPath
         
+        // 检查路径是否存在
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: expandedPath, isDirectory: &isDir), isDir.boolValue else {
+            print("路径不存在或不是目录: \(expandedPath)")
+            return 0
+        }
+        
         // 检查是否需要重新索引
         if !force, let lastIndexed = searchPath.lastIndexed {
-            let fm = FileManager.default
             if let attrs = try? fm.attributesOfItem(atPath: expandedPath),
                let modDate = attrs[.modificationDate] as? Date,
                modDate < lastIndexed {
@@ -446,13 +481,16 @@ class SearchManager: ObservableObject {
         }
         
         var count = 0
-        let fm = FileManager.default
         
+        // BUG修复4: 移除 .skipsHiddenFiles 选项，这样可以索引 .openclaw 等隐藏目录
         guard let enumerator = fm.enumerator(
             at: URL(fileURLWithPath: expandedPath),
-            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else { return 0 }
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
+            options: []
+        ) else { 
+            print("无法创建文件枚举器: \(expandedPath)")
+            return 0 
+        }
         
         db.beginTransaction()
         var batchCount = 0
@@ -545,7 +583,13 @@ class SearchManager: ObservableObject {
         )
         
         if let stream = streamRef {
-            FSEventStreamScheduleWithRunLoop(stream, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+            // BUG修复5: 使用新的API替代已废弃的FSEventStreamScheduleWithRunLoop
+            if #available(macOS 13.0, *) {
+                let queue = DispatchQueue(label: "com.jarvis.filewatcher", qos: .utility)
+                FSEventStreamSetDispatchQueue(stream, queue)
+            } else {
+                FSEventStreamScheduleWithRunLoop(stream, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+            }
             FSEventStreamStart(stream)
         }
     }
@@ -577,6 +621,7 @@ class SearchManager: ObservableObject {
             searchPaths[i].lastIndexed = nil
         }
         saveSearchPaths()
+        results = []
     }
     
     // MARK: - Helpers

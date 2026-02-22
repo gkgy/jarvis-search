@@ -32,13 +32,13 @@
 ## 🚀 安装
 
 ### 方式 1：下载 Release
-1. 从 [Releases](../../releases) 下载最新版本
+1. 从 [Releases](https://github.com/gkgy/jarvis-search/releases) 下载最新版本（暂未发布，请使用方式2源码编译）
 2. 将 `JARVIS-Search.app` 拖到 **应用程序** 文件夹
 3. 双击运行
 
 ### 方式 2：源码编译
 ```bash
-git clone https://github.com/yourusername/jarvis-search.git
+git clone https://github.com/gkgy/jarvis-search.git
 cd jarvis-search
 ./build-app.sh
 ```
@@ -90,7 +90,7 @@ xattr -cr /Applications/JARVIS-Search.app
 
 添加 Home 文件夹后：
 - **首次索引较慢**（取决于文件数量，通常 1-5 分钟）
-- **跳过目录**：自动跳过 `node_modules`、`.git` 等目录以提升性能
+- **跳过目录**：自动跳过 `node_modules`、`.git`、`CloudStorage`、`OneDrive` 等目录以提升性能
 - **内存占用**：索引 10 万文件约占用 50MB 内存
 - **存储占用**：数据库文件 `~/.jarvis_search.db` 约 20-100MB
 
